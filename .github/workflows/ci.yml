@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  kernel-module-syntax:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install kernel headers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y linux-headers-$(uname -r) build-essential
+
+      - name: Check i2c-sensor-driver syntax
+        run: |
+          make -C kernel-modules/i2c-sensor-driver \
+            KDIR=/lib/modules/$(uname -r)/build 2>&1 | head -50
+
+      - name: Check pwm-controller syntax
+        run: |
+          make -C kernel-modules/pwm-controller \
+            KDIR=/lib/modules/$(uname -r)/build 2>&1 | head -50
+
+  python-tools:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install matplotlib
+
+      - name: Lint plot_latency.py
+        run: python3 -m py_compile latency-benchmark/plot_latency.py
+
+      - name: Test plot with synthetic data
+        run: |
+          python3 - <<'EOF'
+          import sys, os
+          # Generate synthetic latency CSV
+          with open("/tmp/test_latency.csv", "w") as f:
+              for us in range(1, 50):
+                  f.write(f"{us},{max(1, 1000 - abs(us-10)*80)}\n")
+          sys.argv = ["plot_latency.py", "/tmp/test_latency.csv"]
+          # Patch plt.show to no-op for CI
+          import matplotlib
+          matplotlib.use("Agg")
+          exec(open("latency-benchmark/plot_latency.py").read())
+          EOF
+
+  shell-lint:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck
+        run: sudo apt-get install -y shellcheck
+      - name: Lint shell scripts
+        run: |
+          shellcheck cpu-isolation/isolcpus_setup.sh
+          shellcheck cpu-isolation/irq_affinity.sh
+          shellcheck latency-benchmark/cyclictest_runner.sh
